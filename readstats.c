@@ -35,6 +35,7 @@ extern void LogDebug(const char *msg);
 
 typedef struct {
     char key[600];
+    char ntitle[256], nauthor[256];
     char title[256];
     char author[256];
     char isbn[20];
@@ -141,9 +142,16 @@ static int LoadBooks(StatBook **out, int *count, char *error, size_t error_size)
         snprintf(key, sizeof(key), "%s|%s", nt, na);
         if (!nt[0]) continue;
         /* Duplicados del mismo libro (copia descargada y de la nube, etc.):
-           se juntan en uno */
+           se juntan en uno. Igual que al sincronizar con Calibre-Web: mismo
+           título y autor que coincide aunque esté escrito distinto, o una
+           copia sin autor. */
         StatBook *b = NULL;
-        for (int i = 0; i < n && !b; i++) if (strcmp(books[i].key, key) == 0) b = &books[i];
+        for (int i = 0; i < n && !b; i++) {
+            if (strcmp(books[i].ntitle, nt) != 0) continue;
+            if (!na[0] || !books[i].nauthor[0] || PbAuthorsMatch(na, books[i].nauthor))
+                b = &books[i];
+        }
+        if (b && !b->nauthor[0] && na[0]) snprintf(b->nauthor, sizeof(b->nauthor), "%s", na);
         int cpage = (int)sq->column_int64(st, 4), npage = (int)sq->column_int64(st, 5);
         int completed = (int)sq->column_int64(st, 6);
         long completed_ts = (long)sq->column_int64(st, 7);
@@ -151,6 +159,8 @@ static int LoadBooks(StatBook **out, int *count, char *error, size_t error_size)
             if (n >= MAX_STAT_BOOKS) break;
             b = &books[n++];
             snprintf(b->key, sizeof(b->key), "%s", key);
+            snprintf(b->ntitle, sizeof(b->ntitle), "%s", nt);
+            snprintf(b->nauthor, sizeof(b->nauthor), "%s", na);
             snprintf(b->title, sizeof(b->title), "%s", title);
             snprintf(b->author, sizeof(b->author), "%s", author);
         }
@@ -160,7 +170,10 @@ static int LoadBooks(StatBook **out, int *count, char *error, size_t error_size)
             if (!b->isbn[0] && isbn[0]) snprintf(b->isbn, sizeof(b->isbn), "%s", isbn);
             double fraction = npage > 0 ? (double)cpage / npage : (completed ? 1.0 : 0.0);
             if (fraction > 1.0) fraction = 1.0;
-            int finished = completed == 1 || (npage > 1 && cpage >= npage);
+            /* Terminado = marcado como leído en el PocketBook (el mismo
+               criterio que la sincronización con Calibre-Web) */
+            int finished = completed == 1;
+            (void)cpage;
             if (finished) fraction = 1.0;
             if (fraction > b->fraction) b->fraction = fraction;
             if (finished) {

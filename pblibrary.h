@@ -41,4 +41,9 @@ const char *PbColumnText(sqlite3_stmt *st, int column);
    (para comparar títulos y autores). */
 void PbNormalize(const char *in, char *out, size_t out_size);
 
+/* Algún nombre o apellido (3+ letras) del autor a aparece en b; si a está
+   vacío vale cualquiera. Sirve para juntar "Eva García Sáenz" y
+   "Eva García Sáenz de Urturi". */
+int PbAuthorsMatch(const char *a, const char *b);
+
 #endif

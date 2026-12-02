@@ -2,6 +2,7 @@
 
 #include <ctype.h>
 #include <dlfcn.h>
+#include <stdio.h>
 #include <string.h>
 
 #define SQ_OPEN_READONLY 0x00000001
@@ -90,3 +91,22 @@ void PbNormalize(const char *in, char *out, size_t out_size) {
     out[o] = '\0';
 }
 
+
+/* Algún apellido/nombre (3+ letras) del autor del lector aparece en el de
+   Calibre-Web. */
+int PbAuthorsMatch(const char *pb_author, const char *cw_authors) {
+    char a[512], b[1024];
+    PbNormalize(pb_author, a, sizeof(a));
+    PbNormalize(cw_authors, b, sizeof(b));
+    if (!a[0] || !b[0]) return !a[0];   /* sin autor en el lector: solo título */
+    char padded[1100];
+    snprintf(padded, sizeof(padded), " %s ", b);
+    char *save = NULL;
+    for (char *tok = strtok_r(a, " ", &save); tok; tok = strtok_r(NULL, " ", &save)) {
+        if (strlen(tok) < 3) continue;
+        char needle[64];
+        snprintf(needle, sizeof(needle), " %s ", tok);
+        if (strstr(padded, needle)) return 1;
+    }
+    return 0;
+}
