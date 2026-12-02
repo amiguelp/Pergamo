@@ -213,6 +213,7 @@ void Repaint() {
         case STATE_UNINSTALL_CONFIRM: DrawUninstallConfirmation(); break;
         case STATE_SETTINGS:       DrawSettings(); break;
         case STATE_STATS:          DrawStats(); break;
+        case STATE_TEXT_VIEW:      DrawTextView(); break;
     }
     FullUpdate();
 }
@@ -499,8 +500,8 @@ static int main_handler(int event, int a, int b) {
             if (a == IV_KEY_BACK) { 
                 if (current_state == STATE_MAIN_MENU) CloseApp();
                 else {
-                    current_state = current_state == STATE_UNINSTALL_CONFIRM
-                        ? STATE_SETTINGS : STATE_MAIN_MENU;
+                    current_state = current_state == STATE_UNINSTALL_CONFIRM ? STATE_SETTINGS
+                        : current_state == STATE_TEXT_VIEW ? STATE_SERVER_OPTIONS : STATE_MAIN_MENU;
                     Repaint();
                 }
             } else {
@@ -518,6 +519,7 @@ static int main_handler(int event, int a, int b) {
                 case STATE_UNINSTALL_CONFIRM: HandleUninstallConfirmationTouch(a, b); break;
                 case STATE_SETTINGS:       HandleSettingsTouch(a, b); break;
                 case STATE_STATS:          HandleStatsTouch(a, b); break;
+                case STATE_TEXT_VIEW:      HandleTextViewTouch(a, b); break;
             }
             break;
 

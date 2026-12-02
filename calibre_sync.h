@@ -7,7 +7,14 @@
 #define CALIBRE_REPORT_TITLES 5
 
 typedef struct {
-    int finished;            /* libros terminados en el PocketBook */
+    int finished;            /* libros terminados distintos (copias juntadas) */
+    int finished_records;    /* registros "terminado" del PocketBook (con copias) */
+    /* Por libro (cada libro una vez, aunque tenga varias copias): */
+    int books_marked;        /* marcados ahora */
+    int books_already;       /* ya estaban leídos en Calibre-Web */
+    int books_unidentified;  /* no encontrados, ambiguos o con error */
+    int books_pending;       /* aún no comprobados (límite por sincronización) */
+    /* Por registro (detalle de esta sincronización): */
     int previously_synced;   /* ya resueltos en sincronizaciones anteriores */
     int marked;              /* marcados ahora como leídos */
     int already;             /* ya estaban leídos en Calibre-Web */
@@ -17,6 +24,22 @@ typedef struct {
     int unmatched_titles_count;
     char unmatched_titles[CALIBRE_REPORT_TITLES][96];
 } CalibreSyncReport;
+
+enum {
+    CALIBRE_BOOK_MARKED_NOW = 0,
+    CALIBRE_BOOK_ALREADY = 1,
+    CALIBRE_BOOK_UNIDENTIFIED = 2,
+    CALIBRE_BOOK_PENDING = 3
+};
+
+typedef struct {
+    char title[96];
+    int copies;              /* registros del PocketBook para este libro */
+    int status;              /* CALIBRE_BOOK_* */
+} CalibreBookStatus;
+
+/* Libros de la última sincronización, uno por libro. */
+const CalibreBookStatus *CalibreLastBookList(int *count);
 
 typedef void (*CalibreSyncProgress)(int done, int total, const char *title);
 

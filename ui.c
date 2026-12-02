@@ -80,6 +80,7 @@ void JIT_DecodePageThumbnails();
 static int KnownListTotal(void);
 static void OpenStatsNow(void);
 static void StatsChangePage(int delta);
+static void TextViewChangePage(int delta);
 static void CountCurrentList(void);
 static int EbiblioActionCount(const OPDSEntry *entry);
 static int EbiblioHasBorrowAction(const OPDSEntry *entry);
@@ -1707,8 +1708,113 @@ static void SyncProgress(int done, int total, const char *title) {
     UpdateProgressbar(text, total > 0 ? done * 100 / total : 100);
 }
 
+// --- Pantalla de texto largo (paginada) -------------------------------------
+
+static char textview_title[128];
+static char *textview_text = NULL;
+static int textview_page = 0, textview_pages = 1;
+static int StatsTextPages(char *text, int x, int y, int w, int h, int page, int draw);
+
+static void OpenTextView(const char *title, const char *text) {
+    snprintf(textview_title, sizeof(textview_title), "%s", title);
+    free(textview_text);
+    textview_text = strdup(text ? text : "");
+    textview_page = 0;
+    current_state = STATE_TEXT_VIEW;
+    Repaint();
+}
+
+static void TextViewGeometry(int *margin, int *row_h, int *pager_y, int *back_y) {
+    int gap = sys_height / 60;
+    *margin = sys_width / 20;
+    *row_h = sys_height / 13;
+    *back_y = sys_height - *row_h - gap * 2;
+    *pager_y = *back_y - *row_h - gap;
+}
+
+void DrawTextView() {
+    SetPanelType(0);
+    int margin, row_h, pager_y, back_y, gap = sys_height / 60, hh = sys_height / 14;
+    TextViewGeometry(&margin, &row_h, &pager_y, &back_y);
+    SetTextFont(44, 0x000000);
+    DrawTextRect(margin, gap, sys_width - margin * 2, 60, textview_title, ALIGN_CENTER | DOTS);
+    DrawLine(margin, hh, sys_width - margin, hh, 0x000000);
+    int body_y = hh + gap * 2, body_h = pager_y - body_y - gap;
+    SetTextFont(26, 0x000000);
+    if (textview_text) {
+        textview_pages = StatsTextPages(textview_text, margin, body_y, sys_width - margin * 2, body_h, 0, 0);
+        if (textview_page >= textview_pages) textview_page = textview_pages - 1;
+        StatsTextPages(textview_text, margin, body_y, sys_width - margin * 2, body_h, textview_page, 1);
+    }
+    int third = (sys_width - margin * 4 - gap) / 3;
+    DrawButton(margin * 2, pager_y, third, row_h, T("<< ANTERIOR"), textview_page > 0 ? 0 : BUTTON_DISABLED);
+    DrawButton(sys_width - margin * 2 - third, pager_y, third, row_h, T("SIGUIENTE >>"),
+               textview_page + 1 < textview_pages ? 0 : BUTTON_DISABLED);
+    char page_text[64];
+    snprintf(page_text, sizeof(page_text), T("Página %d de %d"), textview_page + 1, textview_pages);
+    SetTextFont(24, 0x555555);
+    DrawTextRect(margin * 2 + third, pager_y + row_h / 2 - 15, sys_width - margin * 4 - third * 2, 30,
+                 page_text, ALIGN_CENTER);
+    DrawButton(margin * 2, back_y, sys_width - margin * 4, row_h, T("Volver"), 1);
+}
+
+static void TextViewChangePage(int delta) {
+    int page = textview_page + delta;
+    if (page < 0 || page >= textview_pages) return;
+    textview_page = page;
+    Repaint();
+}
+
+void HandleTextViewTouch(int x, int y) {
+    int margin, row_h, pager_y, back_y;
+    TextViewGeometry(&margin, &row_h, &pager_y, &back_y);
+    if (x < margin * 2 || x > sys_width - margin * 2) return;
+    if (y >= back_y && y <= back_y + row_h) {
+        FlashArea(margin * 2, back_y, sys_width - margin * 4, row_h);
+        current_state = STATE_SERVER_OPTIONS;
+        Repaint();
+        return;
+    }
+    if (y >= pager_y && y <= pager_y + row_h) {
+        int third = (sys_width - margin * 4 - sys_height / 60) / 3;
+        if (x <= margin * 2 + third) TextViewChangePage(-1);
+        else if (x >= sys_width - margin * 2 - third) TextViewChangePage(1);
+    }
+}
+
+/* Lista de libros de la última sincronización, agrupada por resultado. */
+static void ShowSyncBookList(void) {
+    int count = 0;
+    const CalibreBookStatus *list = CalibreLastBookList(&count);
+    static const char *headers[4] = {
+        "Marcados ahora como leídos", "Ya estaban leídos en Calibre-Web",
+        "Sin identificar en Calibre-Web", "Pendientes de comprobar"
+    };
+    size_t size = 512 + (size_t)count * 140;
+    char *text = malloc(size);
+    if (!text) return;
+    size_t u = 0;
+    text[0] = '\0';
+    for (int status = 0; status < 4; status++) {
+        int n = 0;
+        for (int i = 0; i < count; i++) if (list[i].status == status) n++;
+        if (n == 0) continue;
+        u += snprintf(text + u, size - u, "%s%s (%d):\n", u ? "\n" : "", T(headers[status]), n);
+        for (int i = 0; i < count && u < size; i++) {
+            if (list[i].status != status) continue;
+            if (list[i].copies > 1)
+                u += snprintf(text + u, size - u, T("   %s (%d copias en el PocketBook)\n"), list[i].title, list[i].copies);
+            else
+                u += snprintf(text + u, size - u, "   %s\n", list[i].title);
+        }
+    }
+    if (!u) snprintf(text, size, "%s", T("No hay libros terminados."));
+    OpenTextView(T("Libros terminados"), text);
+    free(text);
+}
+
 static void CloseSyncSummary(int button) {
-    (void)button;
+    if (button == 2) { ShowSyncBookList(); return; }
     Repaint();
 }
 
@@ -1725,17 +1831,19 @@ static void SyncReadBooksNow(void) {
         Repaint();
         return;
     }
-    static char text[1400];
-    int used = snprintf(text, sizeof(text),
-                        T("Libros terminados en el PocketBook: %d\nMarcados ahora como leídos en Calibre-Web: %d\nYa estaban leídos: %d\nSin identificar en Calibre-Web: %d"),
-                        report.finished, report.marked, report.already + report.previously_synced,
-                        report.not_found + report.ambiguous + report.errors);
-    if (report.unmatched_titles_count > 0 && used > 0 && (size_t)used < sizeof(text)) {
-        used += snprintf(text + used, sizeof(text) - used, "\n\n%s", T("No se identificaron (título distinto o no están en Calibre-Web):"));
-        for (int i = 0; i < report.unmatched_titles_count && used > 0 && (size_t)used < sizeof(text); i++)
-            used += snprintf(text + used, sizeof(text) - used, "\n- %s", report.unmatched_titles[i]);
-    }
-    Dialog(ICON_INFORMATION, T("Sincronizar leídos"), text, "OK", NULL, CloseSyncSummary);
+    static char text[900];
+    int used = snprintf(text, sizeof(text), T("Libros terminados en el PocketBook: %d"), report.finished);
+    if (report.finished_records > report.finished && used > 0 && (size_t)used < sizeof(text))
+        used += snprintf(text + used, sizeof(text) - used,
+                         T(" (%d registros: hay libros con copias duplicadas, p. ej. la descargada y la de la nube)"),
+                         report.finished_records);
+    if (used > 0 && (size_t)used < sizeof(text))
+        used += snprintf(text + used, sizeof(text) - used,
+                         T("\nMarcados ahora como leídos: %d\nYa estaban leídos en Calibre-Web: %d\nSin identificar en Calibre-Web: %d"),
+                         report.books_marked, report.books_already, report.books_unidentified);
+    if (report.books_pending > 0 && used > 0 && (size_t)used < sizeof(text))
+        snprintf(text + used, sizeof(text) - used, T("\nPendientes de comprobar: %d"), report.books_pending);
+    Dialog(ICON_INFORMATION, T("Sincronizar leídos"), text, "OK", T("Ver lista"), CloseSyncSummary);
 }
 
 /* Al abrir la app, como mucho una vez al día y solo con Wi-Fi ya conectada.
@@ -2325,6 +2433,11 @@ void DrawBrowsingView() {
 }
 
 void HandleHardwareButtons(int key) {
+    if (current_state == STATE_TEXT_VIEW) {
+        if (key == IV_KEY_NEXT || key == 0x207) TextViewChangePage(1);
+        else if (key == IV_KEY_PREV || key == 0x206) TextViewChangePage(-1);
+        return;
+    }
     if (current_state == STATE_STATS) {
         if (key == IV_KEY_NEXT || key == 0x207) StatsChangePage(1);
         else if (key == IV_KEY_PREV || key == 0x206) StatsChangePage(-1);

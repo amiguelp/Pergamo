@@ -544,6 +544,68 @@ static long FindBook(Session *s, const FinishedBook *book) {
 }
 
 /* ------------------------------------------------------------------------ */
+/* Resumen por libro: el PocketBook guarda a veces el mismo libro dos veces
+   (copia descargada y copia de la nube). Se agrupan por título y autor. */
+
+static CalibreBookStatus *book_list = NULL;
+static int book_list_count = 0;
+
+const CalibreBookStatus *CalibreLastBookList(int *count) {
+    *count = book_list_count;
+    return book_list;
+}
+
+static void BuildBookSummary(const OPDSServer *server, const FinishedBook *books, int count,
+                             const char *marked_now, CalibreSyncReport *report) {
+    free(book_list);
+    book_list = calloc(count > 0 ? count : 1, sizeof(CalibreBookStatus));
+    book_list_count = 0;
+    /* Mismo libro: mismo título y autor que coincide (o una copia sin autor) */
+    char (*titles)[256] = calloc(count > 0 ? count : 1, 256);
+    char (*authors)[256] = calloc(count > 0 ? count : 1, 256);
+    report->finished_records = count;
+    for (int i = 0; book_list && titles && authors && i < count; i++) {
+        char nt[256], na[256];
+        PbNormalize(books[i].title, nt, sizeof(nt));
+        PbNormalize(books[i].author, na, sizeof(na));
+        int g;
+        for (g = 0; g < book_list_count; g++) {
+            if (strcmp(titles[g], nt) != 0) continue;
+            /* mismo autor aunque esté escrito distinto ("Eva García Sáenz" y
+               "Eva García Sáenz de Urturi"), o una copia sin autor */
+            if (!na[0] || !authors[g][0] || AuthorsMatch(na, authors[g])) break;
+        }
+        if (g < book_list_count && !authors[g][0] && na[0]) snprintf(authors[g], 256, "%s", na);
+        if (g == book_list_count) {
+            snprintf(titles[g], 256, "%s", nt);
+            snprintf(authors[g], 256, "%s", na);
+            snprintf(book_list[g].title, sizeof(book_list[g].title), "%.90s", books[i].title);
+            book_list[g].status = CALIBRE_BOOK_PENDING;
+            book_list_count++;
+        }
+        book_list[g].copies++;
+        char state[32];
+        SyncState(server->url, books[i].id, state, sizeof(state));
+        int st = marked_now && marked_now[i] ? CALIBRE_BOOK_MARKED_NOW
+               : (strcmp(state, "marked") == 0 || strcmp(state, "already") == 0) ? CALIBRE_BOOK_ALREADY
+               : state[0] ? CALIBRE_BOOK_UNIDENTIFIED : CALIBRE_BOOK_PENDING;
+        /* prioridad: marcado ahora > ya leído > sin identificar > pendiente */
+        if (st < book_list[g].status) book_list[g].status = st;
+    }
+    free(titles);
+    free(authors);
+    report->finished = book_list_count;
+    for (int g = 0; g < book_list_count; g++) {
+        switch (book_list[g].status) {
+            case CALIBRE_BOOK_MARKED_NOW: report->books_marked++; break;
+            case CALIBRE_BOOK_ALREADY: report->books_already++; break;
+            case CALIBRE_BOOK_UNIDENTIFIED: report->books_unidentified++; break;
+            default: report->books_pending++; break;
+        }
+    }
+}
+
+/* ------------------------------------------------------------------------ */
 
 int CalibreSyncRead(const OPDSServer *server, int retry_unmatched, int max_books,
                     CalibreSyncProgress progress, CalibreSyncReport *report,
@@ -555,6 +617,7 @@ int CalibreSyncRead(const OPDSServer *server, int retry_unmatched, int max_books
     int count = 0;
     if (ReadFinishedBooks(&books, &count, error, error_size) != 0) return -1;
     report->finished = count;
+    char *marked_now = calloc(count > 0 ? count : 1, 1);
 
     /* Solo los que aún no se han resuelto con este servidor */
     int *pending = calloc(count > 0 ? count : 1, sizeof(int));
@@ -570,6 +633,8 @@ int CalibreSyncRead(const OPDSServer *server, int retry_unmatched, int max_books
     }
     if (max_books > 0 && pending_count > max_books) pending_count = max_books;
     if (pending_count == 0) {
+        BuildBookSummary(server, books, count, marked_now, report);
+        free(marked_now);
         free(pending);
         free(books);
         return 0;
@@ -578,6 +643,7 @@ int CalibreSyncRead(const OPDSServer *server, int retry_unmatched, int max_books
     Session s;
     if (SessionOpen(&s, server, error, error_size) != 0 || Login(&s, server, error, error_size) != 0) {
         SessionClose(&s);
+        free(marked_now);
         free(pending);
         free(books);
         return -1;
@@ -609,6 +675,7 @@ int CalibreSyncRead(const OPDSServer *server, int retry_unmatched, int max_books
             if (ToggleRead(&s, id) == 0 && ReadStatus(&s, id) == 1) {
                 SaveSyncState(server->url, b->id, "marked", id);
                 report->marked++;
+                if (marked_now) marked_now[pending[k]] = 1;
                 char line[400];
                 snprintf(line, sizeof(line), "Calibre-Web: marcado como leído #%ld %s", id, b->title);
                 LogDebug(line);
@@ -623,6 +690,8 @@ int CalibreSyncRead(const OPDSServer *server, int retry_unmatched, int max_books
     }
     if (progress) progress(pending_count, pending_count, "");
     SessionClose(&s);
+    BuildBookSummary(server, books, count, marked_now, report);
+    free(marked_now);
     free(pending);
     free(books);
     return 0;
